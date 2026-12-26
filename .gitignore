@@ -7,3 +7,5 @@ __pycache__/
 backend.zip
 .env
 .DS_Store
+
+*.tfplan
