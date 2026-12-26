@@ -10,11 +10,16 @@ from urllib.parse import unquote_plus
 
 import boto3
 from botocore.exceptions import ClientError
+from botocore.config import Config
 from processing import MAX_BYTES, SUPPORTED, TEXT_TYPES, summarize
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
-s3 = boto3.client("s3")
+s3 = boto3.client(
+    "s3",
+    endpoint_url=f"https://s3.{os.environ['AWS_REGION']}.amazonaws.com",
+    config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
+)
 table = boto3.resource("dynamodb").Table(os.environ["TABLE"])
 bucket = os.environ["BUCKET"]
 
