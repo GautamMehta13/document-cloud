@@ -1,4 +1,4 @@
-# Document Cloud
+# DocuRelay
 
 A serverless document-processing platform built on AWS. Upload PDFs, text documents or images, extract content, and inspect word counts, frequent keywords and text previews from a responsive dashboard.
 

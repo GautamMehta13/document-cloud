@@ -52,7 +52,7 @@ async function browserAnalysis(file) {
   renderResult({words:words.length,characters:[...text].length,lines:text ? text.trimEnd().split(/\r\n|\r|\n/).length : 0,keywords,preview:text.slice(0,12000)}, file.name);
 }
 $("sample").onclick = async () => {
-  const sample = new File(["Document Cloud processes documents using event-driven AWS infrastructure.\nAmazon S3 stores uploads, SQS queues processing jobs, and Lambda analyzes documents. DynamoDB stores results. CloudWatch monitors the platform. AWS infrastructure is provisioned with Terraform."], "cloud-architecture.txt", {type:"text/plain"});
+  const sample = new File(["DocuRelay processes documents using event-driven AWS infrastructure.\nAmazon S3 stores uploads, SQS queues processing jobs, and Lambda analyzes documents. DynamoDB stores results. CloudWatch monitors the platform. AWS infrastructure is provisioned with Terraform."], "cloud-architecture.txt", {type:"text/plain"});
   await processDocument(sample);
 };
 const config = window.DOCUMENT_CLOUD;
