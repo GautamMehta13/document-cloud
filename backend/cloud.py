@@ -1,5 +1,4 @@
 """AWS Lambda API and SQS worker."""
-import hmac
 import json
 import logging
 import os
@@ -11,6 +10,7 @@ from urllib.parse import unquote_plus
 import boto3
 from botocore.exceptions import ClientError
 from botocore.config import Config
+from screening import screen_upload, UnsafeDocument
 from processing import MAX_BYTES, SUPPORTED, DOCUMENT_TYPES, extract_document, summarize
 
 log = logging.getLogger()
@@ -28,15 +28,18 @@ def response(status, data):
     return {"statusCode": status, "headers": {"content-type": "application/json"}, "body": json.dumps(data)}
 
 def api(event, context):
-    headers = event.get("headers") or {}
-    if not hmac.compare_digest(headers.get("authorization", ""), "Bearer " + os.environ["ACCESS_TOKEN"]):
-        return response(401, {"error": "Invalid access token"})
+    claims = event.get("requestContext", {}).get("authorizer", {}).get("jwt", {}).get("claims", {})
+    owner = claims.get("sub")
+    if not owner or claims.get("token_use") != "access":
+        return response(401, {"error": "Sign in to access cloud processing."})
     method = event["requestContext"]["http"]["method"]
     path = event["rawPath"]
     if method == "POST" and path == "/documents":
         try:
             body = json.loads(event.get("body") or "{}")
             name = PurePath(body["name"]).name
+            if any(ord(char) < 32 for char in name):
+                raise ValueError()
             size = int(body["size"])
             allowed = SUPPORTED if ocr_enabled else DOCUMENT_TYPES
             if not name or len(name) > 180 or PurePath(name).suffix.lower() not in allowed or not 0 < size <= MAX_BYTES:
@@ -45,15 +48,15 @@ def api(event, context):
             return response(400, {"error": "Use a supported document up to 5 MB."})
         job_id = str(uuid.uuid4())
         key = f"uploads/{job_id}/{name}"
-        table.put_item(Item={"id": job_id, "name": name, "key": key, "status": "awaiting_upload",
+        table.put_item(Item={"id": job_id, "name": name, "key": key, "owner": owner, "size": size, "status": "awaiting_upload",
                              "created": int(time.time()), "expires": int(time.time()) + 604800})
-        url = s3.generate_presigned_url("put_object", Params={"Bucket": bucket, "Key": key, "ContentLength": size}, ExpiresIn=300)
-        return response(201, {"id": job_id, "uploadUrl": url})
+        url = s3.generate_presigned_url("put_object", Params={"Bucket": bucket, "Key": key, "ContentLength": size, "IfNoneMatch": "*"}, ExpiresIn=300)
+        return response(201, {"id": job_id, "uploadUrl": url, "uploadHeaders": {"If-None-Match": "*"}})
     if method == "GET" and path.startswith("/documents/"):
         job = table.get_item(Key={"id": path.rsplit("/", 1)[-1]}, ConsistentRead=True).get("Item")
-        if not job:
+        if not job or job.get("owner") != owner or int(job["expires"]) <= int(time.time()):
             return response(404, {"error": "Document not found"})
-        return response(200, json.loads(json.dumps(job, default=int)))
+        return response(200, json.loads(json.dumps({key: value for key, value in job.items() if key not in {"owner", "key"}}, default=int)))
     return response(404, {"error": "Route not found"})
 
 def process(record):
@@ -65,17 +68,23 @@ def process(record):
     table.update_item(Key={"id": job_id}, UpdateExpression="SET #s = :status",
                       ExpressionAttributeNames={"#s": "status"}, ExpressionAttributeValues={":status": "processing"})
     try:
-        if s3.head_object(Bucket=bucket, Key=key)["ContentLength"] > MAX_BYTES:
-            raise ValueError("File exceeds the 5 MB limit.")
-        if PurePath(key).suffix.lower() in DOCUMENT_TYPES:
-            data = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
-            content = extract_document(data, PurePath(key).suffix.lower())
+        size = s3.head_object(Bucket=bucket, Key=key)["ContentLength"]
+        if size > MAX_BYTES or size != job.get("size", size):
+            raise UnsafeDocument("File length does not match the authorized upload.")
+        data = s3.get_object(Bucket=bucket, Key=key)["Body"].read(MAX_BYTES + 1)
+        suffix = PurePath(key).suffix.lower()
+        screen_upload(data, suffix)
+        if suffix in DOCUMENT_TYPES:
+            content = extract_document(data, suffix)
         elif ocr_enabled:
             result = boto3.client("textract").detect_document_text(Document={"S3Object": {"Bucket": bucket, "Name": key}})
             content = "\n".join(b["Text"] for b in result["Blocks"] if b["BlockType"] == "LINE")
         else:
             raise ValueError("Image OCR is disabled in this deployment.")
         status, result = "completed", summarize(content)
+    except UnsafeDocument as error:
+        log.warning("SECURITY_REJECTED job=%s", job_id)
+        status, result = "failed", {"error": str(error)}
     except ValueError as error:
         status, result = "failed", {"error": str(error)}
     except ClientError as error:

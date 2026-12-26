@@ -6,7 +6,7 @@ from pdf_fixture import sample_pdf
 from urllib.request import Request, urlopen
 
 API = os.environ["DOCUMENT_CLOUD_API"].rstrip("/")
-TOKEN = os.environ["TF_VAR_access_token"]
+TOKEN = os.environ["DOCUMENT_CLOUD_ACCESS_TOKEN"]
 DATA = b"Cloud cloud AWS\nServerless processing"
 
 def api(path, method="GET", body=None):
@@ -19,7 +19,7 @@ def api(path, method="GET", body=None):
 
 def test_document(name, data, expected_words):
     job = api("/documents", "POST", json.dumps({"name": name, "size": len(data)}).encode())
-    with urlopen(Request(job["uploadUrl"], data=data, method="PUT"), timeout=30) as response:
+    with urlopen(Request(job["uploadUrl"], data=data, headers=job.get("uploadHeaders", {}), method="PUT"), timeout=30) as response:
         assert response.status == 200
     print("S3 upload successful")
     for _ in range(60):
@@ -28,12 +28,23 @@ def test_document(name, data, expected_words):
             assert result["result"]["words"] == expected_words
             print(f"AWS end-to-end test passed for {name}: API Gateway, S3, SQS, Lambda, DynamoDB")
             print(json.dumps(result["result"], indent=2))
-            return
+            return job["id"]
         if result["status"] == "failed":
             raise RuntimeError(result["result"]["error"])
         time.sleep(2)
     raise RuntimeError("Processing timed out")
 
 if __name__ == "__main__":
-    test_document("smoke-test.txt", DATA, 5)
+    job_id = test_document("smoke-test.txt", DATA, 5)
     test_document("smoke-test.pdf", sample_pdf(), 3)
+    if os.environ.get("DOCUMENT_CLOUD_SECOND_TOKEN"):
+        from urllib.error import HTTPError
+        request = Request(API + "/documents/" + job_id, headers={"Authorization": "Bearer " + os.environ["DOCUMENT_CLOUD_SECOND_TOKEN"]})
+        try:
+            urlopen(request, timeout=30)
+        except HTTPError as error:
+            assert error.code == 404, error.code
+            print("Cross-user document access denied")
+        else:
+            raise AssertionError("Cross-user access was allowed")
+

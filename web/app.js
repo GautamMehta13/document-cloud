@@ -18,8 +18,8 @@ function renderResult(result, name) {
 }
 async function extractPdf(buffer) {
   $("status").textContent = "Reading PDF…";
-  const pdfjs = await import("https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.mjs");
-  pdfjs.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.mjs";
+  const pdfjs = await import("https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/legacy/build/pdf.mjs");
+  pdfjs.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/legacy/build/pdf.worker.mjs";
   const pdf = await pdfjs.getDocument({data:buffer, isEvalSupported:false}).promise;
   try {
     if (pdf.numPages > 50) throw new Error("PDFs must contain 50 pages or fewer.");
@@ -55,15 +55,62 @@ $("sample").onclick = async () => {
   const sample = new File(["Document Cloud processes documents using event-driven AWS infrastructure.\nAmazon S3 stores uploads, SQS queues processing jobs, and Lambda analyzes documents. DynamoDB stores results. CloudWatch monitors the platform. AWS infrastructure is provisioned with Terraform."], "cloud-architecture.txt", {type:"text/plain"});
   await processDocument(sample);
 };
+const config = window.DOCUMENT_CLOUD;
+let expiresAt = 0;
 const headers = () => token ? {Authorization: "Bearer " + token} : {};
-$("connect").onclick = () => {
-  endpoint = $("endpoint").value.trim().replace(/\/$/, "");
-  token = $("token").value;
-  $("mode").textContent = endpoint ? "AWS connection" : defaultMode;
-  $("filename").textContent = endpoint ? "PDF, TXT, MD, CSV, LOG · up to 5 MB (OCR if enabled)" : "PDF, TXT, MD, CSV, LOG · up to 5 MB";
+function base64Url(bytes) {
+  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+function randomValue() {
+  return base64Url(crypto.getRandomValues(new Uint8Array(32)));
+}
+function signedIn(accessToken, expiresIn) {
+  token = accessToken;
+  endpoint = config.endpoint;
+  expiresAt = Date.now() + expiresIn * 1000;
+  $("mode").textContent = "AWS connected";
+  $("connect").hidden = true;
+  $("logout").hidden = false;
+  $("auth-status").textContent = "Signed in. Documents are processed privately on AWS.";
+}
+$("connect").onclick = async () => {
+  if (!config.domain || !config.clientId) {
+    $("auth-status").textContent = "Cloud sign-in is being configured.";
+    return;
+  }
+  const verifier = randomValue(), state = randomValue();
+  const challenge = base64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+  sessionStorage.setItem("document-cloud-pkce", JSON.stringify({verifier, state}));
+  const params = new URLSearchParams({client_id:config.clientId,response_type:"code",redirect_uri:config.callback,scope:"openid",state,code_challenge:challenge,code_challenge_method:"S256"});
+  location.assign(config.domain + "/oauth2/authorize?" + params);
 };
+$("logout").onclick = () => {
+  token = "";
+  endpoint = "";
+  output = undefined;
+  $("result").hidden = true;
+  sessionStorage.removeItem("document-cloud-pkce");
+  location.assign(config.domain + "/logout?" + new URLSearchParams({client_id:config.clientId,logout_uri:config.callback}));
+};
+async function finishSignIn() {
+  const params = new URLSearchParams(location.search);
+  if (!params.has("code") && !params.has("error")) return;
+  const stored = JSON.parse(sessionStorage.getItem("document-cloud-pkce") || "null");
+  sessionStorage.removeItem("document-cloud-pkce");
+  history.replaceState({}, "", location.pathname);
+  if (!stored || params.get("state") !== stored.state || !params.has("code")) throw new Error("Sign-in could not be verified. Please try again.");
+  const response = await fetch(config.domain + "/oauth2/token", {
+    method:"POST", headers:{"Content-Type":"application/x-www-form-urlencoded"},
+    body:new URLSearchParams({grant_type:"authorization_code",client_id:config.clientId,code:params.get("code"),redirect_uri:config.callback,code_verifier:stored.verifier})
+  });
+  const result = await response.json();
+  if (!response.ok || !result.access_token) throw new Error("Sign-in failed. Please try again.");
+  signedIn(result.access_token, result.expires_in);
+}
+finishSignIn().catch(error => {$("auth-status").textContent = error.message;});
 $("file").onchange = () => { if ($("file").files[0]) $("filename").textContent = $("file").files[0].name; };
 async function request(path, options = {}) {
+  if (endpoint && Date.now() >= expiresAt) throw new Error("Your cloud session expired. Sign out and sign in again.");
   const response = await fetch(endpoint + path, {...options, headers: {...headers(), ...options.headers}});
   const body = await response.json();
   if (!response.ok) throw new Error(body.error || "Request failed");
@@ -85,7 +132,7 @@ async function processDocument(file) {
     $("status").textContent = "Creating processing job…";
     const job = await request("/documents", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({name:file.name,size:file.size})});
     $("status").textContent = "Uploading document…";
-    const upload = await fetch(job.uploadUrl, {method:"PUT",body:file});
+    const upload = await fetch(job.uploadUrl, {method:"PUT",headers:job.uploadHeaders || {},body:file});
     if (!upload.ok) throw new Error("Upload failed.");
     for (let attempt = 0; attempt < 120; attempt++) {
       const current = await request("/documents/" + job.id);

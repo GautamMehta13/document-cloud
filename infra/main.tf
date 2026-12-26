@@ -20,14 +20,6 @@ variable "region" {
   type    = string
   default = "eu-central-1"
 }
-variable "access_token" {
-  type      = string
-  sensitive = true
-  validation {
-    condition     = length(var.access_token) >= 32
-    error_message = "Use an access token of at least 32 characters."
-  }
-}
 variable "enable_ocr" {
   type    = bool
   default = false
@@ -195,11 +187,11 @@ resource "aws_lambda_function" "functions" {
   memory_size                    = 256
   reserved_concurrent_executions = 5
   environment {
-    variables = merge({
+    variables = {
       TABLE  = aws_dynamodb_table.jobs.name
       BUCKET = aws_s3_bucket.documents.id
       ENABLE_OCR = tostring(var.enable_ocr)
-    }, each.key == "api" ? { ACCESS_TOKEN = var.access_token } : {})
+    }
   }
   depends_on = [aws_iam_role_policy_attachment.logs, aws_iam_role_policy.api, aws_iam_role_policy.worker, aws_cloudwatch_log_group.lambda]
 }
@@ -229,6 +221,9 @@ resource "aws_apigatewayv2_route" "api" {
   api_id    = aws_apigatewayv2_api.api.id
   route_key = each.key
   target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+  authorization_type = "JWT"
+  authorizer_id = aws_apigatewayv2_authorizer.users.id
+  authorization_scopes = ["openid", "aws.cognito.signin.user.admin"]
 }
 resource "aws_apigatewayv2_stage" "default" {
   api_id      = aws_apigatewayv2_api.api.id
@@ -248,6 +243,7 @@ resource "aws_lambda_permission" "api" {
 }
 resource "aws_cloudwatch_metric_alarm" "dead_letter" {
   alarm_name          = "${local.name}-failed-jobs"
+  alarm_actions       = [aws_sns_topic.security.arn]
   namespace           = "AWS/SQS"
   metric_name         = "ApproximateNumberOfMessagesVisible"
   dimensions          = { QueueName = aws_sqs_queue.dead_letter.name }

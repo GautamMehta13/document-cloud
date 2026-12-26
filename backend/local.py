@@ -24,7 +24,7 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 job = jobs.get(self.path.rsplit("/", 1)[-1])
             return self.json(200 if job else 404, job or {"error": "Not found"})
-        files = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"), "/app.js": ("app.js", "text/javascript")}
+        files = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"), "/app.js": ("app.js", "text/javascript"), "/cloud-config.js": ("cloud-config.js", "text/javascript")}
         if self.path not in files:
             return self.json(404, {"error": "Not found"})
         file, mime = files[self.path]

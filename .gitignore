@@ -11,3 +11,5 @@ backend.zip
 *.tfplan
 backend/pypdf/
 backend/pypdf-*.dist-info/
+web/node_modules/
+web/package-lock.json
