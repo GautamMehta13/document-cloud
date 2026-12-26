@@ -22,6 +22,7 @@ s3 = boto3.client(
 )
 table = boto3.resource("dynamodb").Table(os.environ["TABLE"])
 bucket = os.environ["BUCKET"]
+ocr_enabled = os.environ.get("ENABLE_OCR", "false") == "true"
 
 def response(status, data):
     return {"statusCode": status, "headers": {"content-type": "application/json"}, "body": json.dumps(data)}
@@ -37,7 +38,8 @@ def api(event, context):
             body = json.loads(event.get("body") or "{}")
             name = PurePath(body["name"]).name
             size = int(body["size"])
-            if not name or len(name) > 180 or PurePath(name).suffix.lower() not in SUPPORTED or not 0 < size <= MAX_BYTES:
+            allowed = SUPPORTED if ocr_enabled else TEXT_TYPES
+            if not name or len(name) > 180 or PurePath(name).suffix.lower() not in allowed or not 0 < size <= MAX_BYTES:
                 raise ValueError()
         except (ValueError, KeyError, TypeError):
             return response(400, {"error": "Use a supported document up to 5 MB."})
@@ -67,9 +69,11 @@ def process(record):
             raise ValueError("File exceeds the 5 MB limit.")
         if PurePath(key).suffix.lower() in TEXT_TYPES:
             content = s3.get_object(Bucket=bucket, Key=key)["Body"].read().decode("utf-8")
-        else:
+        elif ocr_enabled:
             result = boto3.client("textract").detect_document_text(Document={"S3Object": {"Bucket": bucket, "Name": key}})
             content = "\n".join(b["Text"] for b in result["Blocks"] if b["BlockType"] == "LINE")
+        else:
+            raise ValueError("Image OCR is disabled in this deployment.")
         status, result = "completed", summarize(content)
     except (UnicodeDecodeError, ValueError):
         status, result = "failed", {"error": "Invalid document or file too large."}

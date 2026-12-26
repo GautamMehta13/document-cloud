@@ -4,7 +4,7 @@ A serverless document-processing platform built on AWS. Upload text documents or
 
 ## Public demonstration
 
-[Open the dashboard](https://gautammehta13.github.io/document-cloud/web/). The browser demo processes text locally; connect a deployed AWS endpoint to exercise the cloud workflow.
+[Open the dashboard](https://gautammehta13.github.io/document-cloud/web/). The public browser demo processes text locally. The deployed AWS backend runs in eu-north-1 and is available through the dashboard Cloud connection panel with the private access token. The live text-processing pipeline has passed an end-to-end smoke test.
 
 ## Architecture
 
@@ -26,7 +26,7 @@ flowchart TD
 The API creates job records and time-limited upload URLs. S3 events enqueue processing jobs. A separate Lambda extracts UTF-8 text or uses Textract for image OCR, calculates document statistics, and updates DynamoDB. The dashboard polls the job endpoint and exports JSON results.
 
 - Local preview: TXT, Markdown, CSV, LOG
-- AWS deployment: the same formats plus PNG and JPEG OCR
+- AWS deployment: TXT, Markdown, CSV, LOG. PNG and JPEG OCR is optional in regions supporting Textract.
 - File limit: 5 MB
 - Private encrypted storage, scoped IAM roles, authentication token, API throttling, seven-day data expiry, SQS retries and dead-letter monitoring
 
@@ -42,10 +42,12 @@ Open http://127.0.0.1:8765 and upload a UTF-8 text file.
 
 ## Deploy to AWS
 
-Requires Terraform 1.5+, configured AWS credentials, and a region supporting Textract. The default region is eu-central-1; override it if needed. AWS charges may apply. This repository provides infrastructure configuration; actual AWS deployment requires an AWS account and has not been verified by the local test.
+Requires Terraform 1.5+ and configured AWS credentials. The default region is eu-central-1; the verified deployment is in eu-north-1. Set TF_VAR_enable_ocr=true only when Textract is available in your chosen region. AWS charges may apply.
 
 ```sh
 export TF_VAR_access_token="$(openssl rand -hex 32)"
+export TF_VAR_region=eu-north-1
+export TF_VAR_web_origin=https://gautammehta13.github.io
 terraform -chdir=infra init
 terraform -chdir=infra plan
 terraform -chdir=infra apply
@@ -67,7 +69,7 @@ terraform -chdir=infra init -backend=false
 terraform -chdir=infra validate
 ```
 
-GitHub Actions runs the processing tests and Terraform validation on pushes and pull requests.
+GitHub Actions runs the processing tests and Terraform validation on pushes and pull requests. The deployed AWS text processing smoke test passed on 26 December 2026. Run it against your deployment with DOCUMENT_CLOUD_API and TF_VAR_access_token set: python3 tests/smoke_cloud.py.
 
 ## Portfolio description
 
@@ -75,4 +77,4 @@ Developed a serverless document-processing platform with a responsive dashboard,
 
 ## Limitations
 
-The local preview stores jobs in memory and processes text synchronously. The AWS workflow uses SQS and durable storage. PDF and multi-page OCR, multi-tenant identity, automated AWS deployment and production-grade job recovery are future extensions. Jobs exhausting SQS retries are available in the dead-letter queue for investigation.
+The local preview stores jobs in memory and processes text synchronously. The AWS workflow uses SQS and durable storage. The Stockholm deployment has OCR disabled because its Textract endpoint is unavailable. PDF and multi-page OCR, multi-tenant identity, automated AWS deployment and production-grade job recovery are future extensions. Jobs exhausting SQS retries are available in the dead-letter queue for investigation.

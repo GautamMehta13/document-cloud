@@ -39,7 +39,7 @@ $("connect").onclick = () => {
   endpoint = $("endpoint").value.trim().replace(/\/$/, "");
   token = $("token").value;
   $("mode").textContent = endpoint ? "AWS connection" : defaultMode;
-  $("filename").textContent = endpoint ? "TXT, MD, CSV, LOG, PNG, JPG · up to 5 MB" : "TXT, MD, CSV, LOG · up to 5 MB";
+  $("filename").textContent = endpoint ? "TXT, MD, CSV, LOG · up to 5 MB (OCR if enabled)" : "TXT, MD, CSV, LOG · up to 5 MB";
 };
 $("file").onchange = () => { if ($("file").files[0]) $("filename").textContent = $("file").files[0].name; };
 async function request(path, options = {}) {

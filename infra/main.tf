@@ -28,6 +28,10 @@ variable "access_token" {
     error_message = "Use an access token of at least 32 characters."
   }
 }
+variable "enable_ocr" {
+  type    = bool
+  default = false
+}
 variable "web_origin" {
   type    = string
   default = "http://127.0.0.1:8765"
@@ -167,12 +171,11 @@ resource "aws_iam_role_policy" "worker" {
   role = aws_iam_role.lambda["worker"].id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:UpdateItem"], Resource = aws_dynamodb_table.jobs.arn },
       { Effect = "Allow", Action = ["s3:GetObject"], Resource = "${aws_s3_bucket.documents.arn}/uploads/*" },
       { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], Resource = aws_sqs_queue.jobs.arn },
-      { Effect = "Allow", Action = ["textract:DetectDocumentText"], Resource = "*" }
-    ]
+    ], var.enable_ocr ? [{ Effect = "Allow", Action = ["textract:DetectDocumentText"], Resource = "*" }] : [])
   })
 }
 resource "aws_cloudwatch_log_group" "lambda" {
@@ -195,6 +198,7 @@ resource "aws_lambda_function" "functions" {
     variables = merge({
       TABLE  = aws_dynamodb_table.jobs.name
       BUCKET = aws_s3_bucket.documents.id
+      ENABLE_OCR = tostring(var.enable_ocr)
     }, each.key == "api" ? { ACCESS_TOKEN = var.access_token } : {})
   }
   depends_on = [aws_iam_role_policy_attachment.logs, aws_iam_role_policy.api, aws_iam_role_policy.worker, aws_cloudwatch_log_group.lambda]
