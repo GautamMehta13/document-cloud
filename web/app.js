@@ -32,8 +32,7 @@ async function browserAnalysis(file) {
 }
 $("sample").onclick = async () => {
   const sample = new File(["Document Cloud processes documents using event-driven AWS infrastructure.\nAmazon S3 stores uploads, SQS queues processing jobs, and Lambda analyzes documents. DynamoDB stores results. CloudWatch monitors the platform. AWS infrastructure is provisioned with Terraform."], "cloud-architecture.txt", {type:"text/plain"});
-  await browserAnalysis(sample);
-  $("status").textContent = "Sample completed · browser demo";
+  await processDocument(sample);
 };
 const headers = () => token ? {Authorization: "Bearer " + token} : {};
 $("connect").onclick = () => {
@@ -52,8 +51,11 @@ async function request(path, options = {}) {
 $("form").onsubmit = async event => {
   event.preventDefault();
   const file = $("file").files[0];
-  if (!file) return;
+  if (file) await processDocument(file);
+};
+async function processDocument(file) {
   $("submit").disabled = true;
+  $("sample").disabled = true;
   $("result").hidden = true;
   $("empty").hidden = false;
   $("empty").style.display = "grid";
@@ -77,8 +79,8 @@ $("form").onsubmit = async event => {
     throw new Error("Processing timed out. Job ID: " + job.id);
   } catch (error) {
     $("status").textContent = error.message;
-  } finally { $("submit").disabled = false; }
-};
+  } finally { $("submit").disabled = false; $("sample").disabled = false; }
+}
 $("download").onclick = () => {
   const url = URL.createObjectURL(new Blob([JSON.stringify(output,null,2)], {type:"application/json"}));
   const link = document.createElement("a");
