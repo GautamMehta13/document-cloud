@@ -2,6 +2,7 @@
 import json
 import os
 import time
+from pdf_fixture import sample_pdf
 from urllib.request import Request, urlopen
 
 API = os.environ["DOCUMENT_CLOUD_API"].rstrip("/")
@@ -16,16 +17,16 @@ def api(path, method="GET", body=None):
     with urlopen(request, timeout=30) as response:
         return json.load(response)
 
-def main():
-    job = api("/documents", "POST", json.dumps({"name": "smoke-test.txt", "size": len(DATA)}).encode())
-    with urlopen(Request(job["uploadUrl"], data=DATA, method="PUT"), timeout=30) as response:
+def test_document(name, data, expected_words):
+    job = api("/documents", "POST", json.dumps({"name": name, "size": len(data)}).encode())
+    with urlopen(Request(job["uploadUrl"], data=data, method="PUT"), timeout=30) as response:
         assert response.status == 200
     print("S3 upload successful")
     for _ in range(60):
         result = api("/documents/" + job["id"])
         if result["status"] == "completed":
-            assert result["result"]["words"] == 5
-            print("AWS end-to-end test passed: API Gateway, S3, SQS, Lambda, DynamoDB")
+            assert result["result"]["words"] == expected_words
+            print(f"AWS end-to-end test passed for {name}: API Gateway, S3, SQS, Lambda, DynamoDB")
             print(json.dumps(result["result"], indent=2))
             return
         if result["status"] == "failed":
@@ -34,4 +35,5 @@ def main():
     raise RuntimeError("Processing timed out")
 
 if __name__ == "__main__":
-    main()
+    test_document("smoke-test.txt", DATA, 5)
+    test_document("smoke-test.pdf", sample_pdf(), 3)

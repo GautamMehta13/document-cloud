@@ -9,3 +9,5 @@ backend.zip
 .DS_Store
 
 *.tfplan
+backend/pypdf/
+backend/pypdf-*.dist-info/

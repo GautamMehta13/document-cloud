@@ -1,10 +1,10 @@
 # Document Cloud
 
-A serverless document-processing platform built on AWS. Upload text documents or images, extract content, and inspect word counts, frequent keywords and text previews from a responsive dashboard.
+A serverless document-processing platform built on AWS. Upload PDFs, text documents or images, extract content, and inspect word counts, frequent keywords and text previews from a responsive dashboard.
 
 ## Public demonstration
 
-[Open the dashboard](https://gautammehta13.github.io/document-cloud/web/). The public browser demo processes text locally. The deployed AWS backend runs in eu-north-1 and is available through the dashboard Cloud connection panel with the private access token. The live text-processing pipeline has passed an end-to-end smoke test.
+[Open the dashboard](https://gautammehta13.github.io/document-cloud/web/). The public browser demo processes PDF text and text documents locally. The deployed AWS backend runs in eu-north-1 and is available through the dashboard Cloud connection panel with the private access token. The live text-processing pipeline has passed an end-to-end smoke test.
 
 ## Architecture
 
@@ -23,22 +23,23 @@ flowchart TD
     W --> CW[CloudWatch]
 ```
 
-The API creates job records and time-limited upload URLs. S3 events enqueue processing jobs. A separate Lambda extracts UTF-8 text or uses Textract for image OCR, calculates document statistics, and updates DynamoDB. The dashboard polls the job endpoint and exports JSON results.
+The API creates job records and time-limited upload URLs. S3 events enqueue processing jobs. A separate Lambda extracts UTF-8 or PDF text using pypdf, or uses Textract for image OCR, calculates document statistics, and updates DynamoDB. The dashboard polls the job endpoint and exports JSON results.
 
-- Local preview: TXT, Markdown, CSV, LOG
-- AWS deployment: TXT, Markdown, CSV, LOG. PNG and JPEG OCR is optional in regions supporting Textract.
-- File limit: 5 MB
+- Local preview: PDF, TXT, Markdown, CSV, LOG
+- AWS deployment: PDF, TXT, Markdown, CSV, LOG. PNG and JPEG OCR is optional in regions supporting Textract.
+- File limit: 5 MB. PDFs may contain up to 50 pages. Scanned and password-protected PDFs require additional processing.
 - Private encrypted storage, scoped IAM roles, authentication token, API throttling, seven-day data expiry, SQS retries and dead-letter monitoring
 
 ## Run the local preview
 
-Requires Python 3.9+ with no additional dependencies.
+Requires Python 3.9+ and pypdf.
 
 ```sh
+python3 -m pip install -r requirements.txt
 python3 backend/local.py
 ```
 
-Open http://127.0.0.1:8765 and upload a UTF-8 text file.
+Open http://127.0.0.1:8765 and upload a text-based PDF or UTF-8 text file.
 
 ## Deploy to AWS
 
@@ -48,6 +49,7 @@ Requires Terraform 1.5+ and configured AWS credentials. The default region is eu
 export TF_VAR_access_token="$(openssl rand -hex 32)"
 export TF_VAR_region=eu-north-1
 export TF_VAR_web_origin=https://gautammehta13.github.io
+python3 -m pip install --no-compile --target backend -r requirements.txt
 terraform -chdir=infra init
 terraform -chdir=infra plan
 terraform -chdir=infra apply
@@ -77,4 +79,4 @@ Developed a serverless document-processing platform with a responsive dashboard,
 
 ## Limitations
 
-The local preview stores jobs in memory and processes text synchronously. The AWS workflow uses SQS and durable storage. The Stockholm deployment has OCR disabled because its Textract endpoint is unavailable. PDF and multi-page OCR, multi-tenant identity, automated AWS deployment and production-grade job recovery are future extensions. Jobs exhausting SQS retries are available in the dead-letter queue for investigation.
+The local preview stores jobs in memory and processes text synchronously. The AWS workflow uses SQS and durable storage. The Stockholm deployment has OCR disabled because its Textract endpoint is unavailable. Scanned PDF and multi-page OCR, multi-tenant identity, automated AWS deployment and production-grade job recovery are future extensions. Jobs exhausting SQS retries are available in the dead-letter queue for investigation.

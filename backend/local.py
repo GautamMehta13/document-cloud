@@ -1,10 +1,10 @@
-"""Dependency-free local preview using the same text processing logic."""
+"""Local preview using the same text processing logic."""
 import json
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from processing import MAX_BYTES, TEXT_TYPES, summarize
+from processing import MAX_BYTES, DOCUMENT_TYPES, extract_document, summarize
 
 WEB = Path(__file__).resolve().parents[1] / "web"
 jobs = {}
@@ -41,10 +41,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             name, size = body["name"], int(body["size"])
-            if Path(name).suffix.lower() not in TEXT_TYPES or not 0 < size <= MAX_BYTES:
+            if Path(name).suffix.lower() not in DOCUMENT_TYPES or not 0 < size <= MAX_BYTES:
                 raise ValueError()
         except (ValueError, KeyError, TypeError):
-            return self.json(400, {"error": "Local preview supports TXT, MD, CSV and LOG up to 5 MB."})
+            return self.json(400, {"error": "Local preview supports PDF, TXT, MD, CSV and LOG up to 5 MB."})
         job_id = str(uuid.uuid4())
         with lock:
             jobs[job_id] = {"id": job_id, "name": name, "size": size, "status": "awaiting_upload"}
@@ -62,10 +62,10 @@ class Handler(BaseHTTPRequestHandler):
             job["status"] = "processing"
         data = self.rfile.read(length)
         try:
-            result = summarize(data.decode("utf-8"))
+            result = summarize(extract_document(data, Path(job["name"]).suffix.lower()))
             status = "completed"
-        except UnicodeDecodeError:
-            result, status = {"error": "File must be UTF-8 encoded."}, "failed"
+        except ValueError as error:
+            result, status = {"error": str(error)}, "failed"
         with lock:
             job.update(status=status, result=result)
         self.json(200, {"ok": True})

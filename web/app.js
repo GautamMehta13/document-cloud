@@ -16,11 +16,32 @@ function renderResult(result, name) {
   $("result").hidden = false;
   $("status").textContent = "Completed · " + name;
 }
+async function extractPdf(buffer) {
+  $("status").textContent = "Reading PDF…";
+  const pdfjs = await import("https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.mjs");
+  pdfjs.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.mjs";
+  const pdf = await pdfjs.getDocument({data:buffer, isEvalSupported:false}).promise;
+  try {
+    if (pdf.numPages > 50) throw new Error("PDFs must contain 50 pages or fewer.");
+    const pages = [];
+    for (let number = 1; number <= pdf.numPages; number++) {
+      const page = await pdf.getPage(number);
+      const content = await page.getTextContent();
+      pages.push(content.items.map(item => item.str + (item.hasEOL ? "\n" : " ")).join(""));
+    }
+    const text = pages.join("\n");
+    if (!text.trim()) throw new Error("This PDF contains no extractable text. Scanned PDFs require OCR.");
+    return text;
+  } finally { await pdf.destroy(); }
+}
 async function browserAnalysis(file) {
-  if (!/\.(txt|md|csv|log)$/i.test(file.name) || file.size === 0 || file.size > 5 * 1024 * 1024) {
-    throw new Error("Choose a text document up to 5 MB.");
+  if (!/\.(pdf|txt|md|csv|log)$/i.test(file.name) || file.size === 0 || file.size > 5 * 1024 * 1024) {
+    throw new Error("Choose a PDF or text document up to 5 MB.");
   }
-  const text = new TextDecoder("utf-8", {fatal:true}).decode(await file.arrayBuffer());
+  const buffer = await file.arrayBuffer();
+  const text = /\.pdf$/i.test(file.name)
+    ? await extractPdf(buffer)
+    : new TextDecoder("utf-8", {fatal:true}).decode(buffer);
   const words = text.toLowerCase().match(/[\p{L}\p{N}_'-]+/gu) || [];
   const stop = new Set("the and for that with this from are was you have".split(" "));
   const counts = new Map();
@@ -39,7 +60,7 @@ $("connect").onclick = () => {
   endpoint = $("endpoint").value.trim().replace(/\/$/, "");
   token = $("token").value;
   $("mode").textContent = endpoint ? "AWS connection" : defaultMode;
-  $("filename").textContent = endpoint ? "TXT, MD, CSV, LOG · up to 5 MB (OCR if enabled)" : "TXT, MD, CSV, LOG · up to 5 MB";
+  $("filename").textContent = endpoint ? "PDF, TXT, MD, CSV, LOG · up to 5 MB (OCR if enabled)" : "PDF, TXT, MD, CSV, LOG · up to 5 MB";
 };
 $("file").onchange = () => { if ($("file").files[0]) $("filename").textContent = $("file").files[0].name; };
 async function request(path, options = {}) {

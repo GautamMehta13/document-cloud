@@ -11,7 +11,7 @@ from urllib.parse import unquote_plus
 import boto3
 from botocore.exceptions import ClientError
 from botocore.config import Config
-from processing import MAX_BYTES, SUPPORTED, TEXT_TYPES, summarize
+from processing import MAX_BYTES, SUPPORTED, DOCUMENT_TYPES, extract_document, summarize
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
@@ -38,7 +38,7 @@ def api(event, context):
             body = json.loads(event.get("body") or "{}")
             name = PurePath(body["name"]).name
             size = int(body["size"])
-            allowed = SUPPORTED if ocr_enabled else TEXT_TYPES
+            allowed = SUPPORTED if ocr_enabled else DOCUMENT_TYPES
             if not name or len(name) > 180 or PurePath(name).suffix.lower() not in allowed or not 0 < size <= MAX_BYTES:
                 raise ValueError()
         except (ValueError, KeyError, TypeError):
@@ -67,16 +67,17 @@ def process(record):
     try:
         if s3.head_object(Bucket=bucket, Key=key)["ContentLength"] > MAX_BYTES:
             raise ValueError("File exceeds the 5 MB limit.")
-        if PurePath(key).suffix.lower() in TEXT_TYPES:
-            content = s3.get_object(Bucket=bucket, Key=key)["Body"].read().decode("utf-8")
+        if PurePath(key).suffix.lower() in DOCUMENT_TYPES:
+            data = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+            content = extract_document(data, PurePath(key).suffix.lower())
         elif ocr_enabled:
             result = boto3.client("textract").detect_document_text(Document={"S3Object": {"Bucket": bucket, "Name": key}})
             content = "\n".join(b["Text"] for b in result["Blocks"] if b["BlockType"] == "LINE")
         else:
             raise ValueError("Image OCR is disabled in this deployment.")
         status, result = "completed", summarize(content)
-    except (UnicodeDecodeError, ValueError):
-        status, result = "failed", {"error": "Invalid document or file too large."}
+    except ValueError as error:
+        status, result = "failed", {"error": str(error)}
     except ClientError as error:
         if error.response["Error"]["Code"] not in {"InvalidParameterException", "UnsupportedDocumentException", "BadDocumentException", "DocumentTooLargeException"}:
             raise
